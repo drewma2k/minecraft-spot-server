@@ -4,10 +4,10 @@ A PurpurMC Minecraft server that runs on a single EC2 spot instance behind a sta
 
 ## What you get
 
-- 1× spot instance (mixed `t3/t3a/m5/m5a/m6i.large`) in an ASG with `desired=1`, pinned to a single AZ.
+- 1× spot instance from a configurable instance-type pool (default `t3.large`, capacity-optimized) in an ASG with `desired=1`, pinned to a single AZ.
 - Stable public IP via an Elastic IP that's re-associated on every boot.
-- **Persistent EBS volume** (30 GiB gp3, encrypted, `RETAIN`) mounted at `/opt/minecraft/server`. The whole server dir — world, plugin data, configs, jar — lives here and survives instance replacement. AZ-bound, hence the single-AZ ASG.
-- Versioned S3 bucket as **offsite / point-in-time backup**: `backup.sh` syncs the world via RCON `save-all flush` on spot-interruption warning, on `make roll`, and as an EventBridge fallback. Doubles as the auto-seed source if the EBS volume is ever blank.
+- **Persistent EBS volume** (30 GiB gp3, encrypted, `RETAIN`) mounted at `/opt/minecraft/server`. The whole server dir — world, plugin data, configs, jar — lives here and survives instance replacement. This is the source of world durability. AZ-bound, hence the single-AZ ASG.
+- Versioned S3 bucket as **offsite / disaster-recovery backup**: `backup.sh` flushes the world via RCON `save-all flush`, zips the `world` dir, and uploads it to a date-partitioned key (`s3://<bucket>/<YYYY>/<MM>/<DD>/world-<ts>.zip`). It runs on a spot-interruption warning (on-instance watcher), before every `make roll` (pre-roll), on a daily systemd timer, and as an EventBridge fallback for early-boot interruptions. **There is no auto-restore** — these zips are for point-in-time/manual recovery; routine durability comes from the EBS volume. Old non-current versions expire after 30 days.
 - Server jar + configs shipped from this repo as a CDK asset and overlaid on the EBS volume on every boot — editing `server/files/*` and redeploying is the source of truth for non-world state.
 - Java runs inside a tmux session so you can attach to the live console (`make console`).
 - IMDSv2 required, EBS encrypted, SSH closed by default (use SSM Session Manager).
@@ -31,9 +31,9 @@ A PurpurMC Minecraft server that runs on a single EC2 spot instance behind a sta
    ```
 2. Download the Purpur server jar into `server/files/`:
    ```
-   scripts/sync-purpur.sh 1.21.4
+   scripts/sync-purpur.sh 26.1.2
    ```
-   The jar is required at synth time — `cdk synth` will fail without it. Re-run this script to bump versions, then redeploy.
+   Use the same version you set for `purpur_minecraft_version` in `app.py`. The jar is required at synth time — `cdk synth` will fail without it. Re-run this script to bump versions, then redeploy.
 3. Download the Skript plugin jar (used for small server rules like the elytra/first-join logic in `server/files/plugins/Skript/scripts/`):
    ```
    scripts/sync-skript.sh 2.9.5
@@ -66,7 +66,7 @@ On success, CloudFormation prints two outputs:
 - `ServerAddress` — the Elastic IP. Connect your Minecraft client to `<ip>:25565`.
 - `WorldBucketName` — the S3 bucket holding offsite world backups.
 
-First boot creates the EBS filesystem and (if S3 has an existing world) seeds the volume from the backup bucket. Subsequent boots just mount the volume — world state is already there.
+First boot formats the EBS volume (xfs) if it's blank and mounts it; Minecraft then generates a fresh world. Subsequent boots just remount the volume — world state is already there. There is no auto-restore from S3, so a fresh volume always starts a fresh world (recover an old one manually; see below).
 
 ## Operate
 
@@ -77,7 +77,9 @@ The Makefile wraps the common ops:
 - `make logs` — tail the watcher/backup syslog stream from CloudWatch.
 - `make logs-server` — tail the Minecraft console log (`latest.log`) from CloudWatch.
 - `make roll` — gracefully roll the instance: 60 s player warning + RCON save + S3 backup + ASG instance refresh.
-- `make interrupt` — fire the FIS spot-interruption simulation against the current instance.
+- `make interrupt` — fire the FIS spot-interruption simulation against the current instance. (The FIS template targets the instance by ARN, which goes stale on every roll, so this re-points it at the current instance first.)
+
+A daily systemd timer (`minecraft-daily-backup.timer`, `Persistent=true`) also runs `backup.sh` on its own, independent of the triggers above.
 
 Override the stack name with `STACK=...` (default `MinecraftSpotStack`).
 
@@ -87,12 +89,22 @@ make ssh
 sudo /opt/minecraft/bin/backup.sh
 ```
 
-**Force a fresh world** (destructive):
+**Force a fresh world** (destructive). Purpur nests the nether/end inside `world/dimensions/`, so there's a single top-level `world` dir to remove:
 ```
 make ssh
 sudo systemctl stop minecraft.service
-sudo rm -rf /opt/minecraft/server/world /opt/minecraft/server/world_nether /opt/minecraft/server/world_the_end
-aws s3 rm "s3://<WorldBucketName>/worlds/" --recursive   # clear backup so auto-seed doesn't restore
+sudo rm -rf /opt/minecraft/server/world
+sudo systemctl start minecraft.service
+```
+(No need to touch S3 — there's no auto-restore, so the next boot just generates a new world.)
+
+**Restore an old world from S3** (manual, the only restore path):
+```
+make ssh
+sudo systemctl stop minecraft.service
+aws s3 cp "s3://<WorldBucketName>/<YYYY>/<MM>/<DD>/world-<ts>.zip" /tmp/world.zip
+sudo rm -rf /opt/minecraft/server/world
+sudo -u minecraft unzip -q /tmp/world.zip -d /opt/minecraft/server
 sudo systemctl start minecraft.service
 ```
 
@@ -138,8 +150,11 @@ minecraft_stack.py           CDK stack: VPC, ASG, EIP, EBS volume, S3, IAM, Even
 cdk.json                     CDK config (uses `uv run`)
 Makefile                     Common ops (ssh, console, logs, roll, interrupt)
 scripts/sync-purpur.sh       Downloads the Purpur jar into server/files/
+scripts/sync-skript.sh       Downloads the Skript plugin into server/files/plugins/
 server/userdata.sh           Cloud-init: packages, EIP, EBS attach+mount, scripts/units
 server/files/                Server jar + configs (CDK asset, overlaid on EBS each boot)
+server/files/plugins/        Plugin jars (Skript) + Skript scripts (server rules)
 server/scripts/              backup.sh, interruption-watcher.sh, pre-roll.sh
-server/systemd/              minecraft.service, minecraft-watcher.service
+server/systemd/              minecraft.service, minecraft-watcher.service,
+                             minecraft-daily-backup.{service,timer}
 ```
