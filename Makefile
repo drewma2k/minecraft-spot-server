@@ -1,6 +1,6 @@
 STACK ?= MinecraftSpotStack
 
-.PHONY: roll ssh console interrupt logs logs-server
+.PHONY: roll ssh console interrupt logs logs-server cost
 
 roll:
 	@id=$$(aws ec2 describe-instances \
@@ -76,6 +76,11 @@ logs:
 logs-server:
 	@echo "Tailing /minecraft/server (Ctrl-C to stop)"; \
 	aws logs tail /minecraft/server --follow --since 10m
+
+# This calendar month's AWS spend (EC2/EBS/S3/EIP) via Cost Explorer,
+# filtered on the project=minecraft-spot-server tag.
+cost:
+	@scripts/monthly-cost.sh
 
 console:
 	@id=$$(aws ec2 describe-instances \

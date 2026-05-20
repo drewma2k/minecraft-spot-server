@@ -31,6 +31,13 @@ class MinecraftSpotStack(cdk.Stack):
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
+        # ---- Cost-attribution tag on everything ----
+        # A stack-level tag cascades to every taggable resource in the stack,
+        # including the ASG (which propagates it to launched instances and
+        # their volumes). This is the single tag scripts/monthly-cost.sh
+        # filters Cost Explorer on, so the value is unique to this server.
+        cdk.Tags.of(self).add("project", "minecraft-spot-server")
+
         # ---- Networking: public-only VPC (no NAT cost) ----
         vpc = ec2.Vpc(
             self,
