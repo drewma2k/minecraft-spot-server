@@ -1,0 +1,14 @@
+[Unit]
+Description=Minecraft spot-interruption watcher
+After=minecraft.service
+BindsTo=minecraft.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/minecraft.env
+ExecStart=/opt/minecraft/bin/interruption-watcher.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Minecraft daily world snapshot to S3
+After=minecraft.service
+Requires=minecraft.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/minecraft.env
+ExecStart=/opt/minecraft/bin/backup.sh

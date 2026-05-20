@@ -1,0 +1,37 @@
+[Unit]
+Description=PurpurMC Minecraft server
+After=network-online.target opt-minecraft-server.mount
+Wants=network-online.target
+Requires=opt-minecraft-server.mount
+
+[Service]
+Type=forking
+User=minecraft
+Group=minecraft
+WorkingDirectory=/opt/minecraft/server
+EnvironmentFile=/etc/minecraft.env
+RuntimeDirectory=minecraft
+RuntimeDirectoryMode=0750
+# Run java inside a detached tmux session so operators can attach to the
+# console (via `mc-console`) and type commands. Aikar's flags trimmed for
+# a small server. Tune -Xms/-Xmx to instance RAM.
+ExecStart=/usr/bin/tmux -L minecraft -S /run/minecraft/tmux.sock new-session -d -s mc \
+  /usr/bin/java \
+  -Xms2G -Xmx5G \
+  -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 \
+  -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC \
+  -XX:+AlwaysPreTouch -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 \
+  -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 \
+  -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 \
+  -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1 \
+  -jar purpur.jar nogui
+# Graceful shutdown: type `stop` into the console, same as a human operator.
+ExecStop=/usr/bin/tmux -L minecraft -S /run/minecraft/tmux.sock send-keys -t mc:0 stop Enter
+ExecStop=/bin/sh -c 'for i in $(seq 1 85); do pgrep -u minecraft -f purpur.jar >/dev/null || exit 0; sleep 1; done'
+# 2-minute spot warning is our budget; give shutdown 90s of that for save+sync.
+TimeoutStopSec=90
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Minecraft daily world snapshot
+
+[Timer]
+# Fire once a day at 09:00 UTC. Persistent=true triggers a catch-up run
+# on boot if the previous firing was missed (e.g. instance was rolling).
+OnCalendar=*-*-* 09:00:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

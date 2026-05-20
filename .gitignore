@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+cdk.out/
+.env
+.DS_Store
+
+# CDK context cache — regenerated on synth, contains account-specific data
+cdk.context.json
+
+# Machine-local Claude Code settings
+.claude/settings.local.json
+
+# Server jar is downloaded by scripts/sync-purpur.sh, not committed
+server/files/purpur.jar
+# Plugin jars are downloaded by scripts/sync-*.sh, not committed
+server/files/plugins/*.jar
+world-*.zip

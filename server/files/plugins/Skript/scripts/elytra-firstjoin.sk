@@ -1,0 +1,11 @@
+# Disable elytra flight server-wide and greet first-time joiners.
+# Shipped from the repo; overlaid onto the EBS volume on every boot.
+
+on glide toggle:
+    if player's gamemode is not creative:
+        cancel event
+
+on first join:
+    wait 1 tick
+    send "&6Welcome to the server, %player%!" to player
+    send "&eHeads up: elytra flight is disabled here." to player
